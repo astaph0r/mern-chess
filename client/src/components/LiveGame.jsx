@@ -42,11 +42,11 @@ function LiveGame({
 	room,
 	players,
 	orientation,
-	firstPlayer,
+	// firstPlayer,
 	handleRoomChange,
 	handleOrientationChange,
 	handlePlayersChange,
-	handleFirstPlayerChange,
+	// handleFirstPlayerChange,
 	handleCleanup,
 }) {
 	const game = useMemo(() => new Chess(), []);
@@ -79,15 +79,43 @@ function LiveGame({
 	// 	console.log(`room: ${room}`);
 	// }, [room]);
 
-	useEffect(() => {
-		// console.log(match, params);
+	useEffect(
+		() => {
+			// console.log(match, params);
 
-		// console.log(firstPlayer);
-		if (!firstPlayer && playMatch) {
-			// console.log("check", room);
-			if (!room && !over) {
+			// console.log(firstPlayer);
+			if (playMatch) {
+				// console.log("check", room);
+				if (!room && !over) {
+					socket.emit(
+						"joinPlayRoom",
+						{
+							roomId: gameId,
+							username: user ? user.username : null,
+						},
+						(r) => {
+							if (r.error) {
+								setOver(r.message);
+								return console.log(r.message);
+							}
+							// console.log("response:", r);
+							handleRoomChange(r.roomData.roomId);
+							handlePlayersChange(r.roomData.players);
+							handleOrientationChange(
+								r.roomData.players.filter(
+									(e) =>
+										e.id === socket.id ||
+										(user && e.username === user.username)
+								)[0].orientation
+							);
+						}
+					);
+				}
+			}
+			if (viewMatch && !room && !over) {
+				// if (!room) {
 				socket.emit(
-					"joinPlayRoom",
+					"joinViewRoom",
 					{
 						roomId: gameId,
 						username: user ? user.username : null,
@@ -98,58 +126,22 @@ function LiveGame({
 							return console.log(r.message);
 						}
 						// console.log("response:", r);
-						handleRoomChange(r.roomId);
+						if (r.fen) {
+							console.log("hi2");
+							game.load(r.fen);
+							setFen(game.fen());
+							// makeAMove(r.lastMove)
+						}
+						handleRoomChange(r.viewId);
 						handlePlayersChange(r.players);
-						handleOrientationChange("black");
 					}
 				);
+				// }
 			}
-		}
-		if (viewMatch && !room && !over) {
-			// if (!room) {
-			socket.emit(
-				"joinViewRoom",
-				{
-					roomId: gameId,
-					username: user ? user.username : null,
-				},
-				(r) => {
-					if (r.error) {
-						setOver(r.message);
-						return console.log(r.message);
-					}
-					console.log("response:", r);
-					if (r.fen) {
-						console.log("hi2");
-						game.load(r.fen);
-						setFen(game.fen());
-						// makeAMove(r.lastMove)
-					}
-					handleRoomChange(r.viewId);
-					handlePlayersChange(r.players);
-				}
-			);
-			// }
-		}
-		handleFirstPlayerChange(false);
-
-		// return () => {
-		// 	socket.off("new-chat-message");
-		// };
-	}, [
-		firstPlayer,
-		game,
-		handleFirstPlayerChange,
-		handleOrientationChange,
-		handlePlayersChange,
-		handleRoomChange,
-		playMatch,
-		room,
-		user,
-		viewMatch,
-		gameId,
-		over,
-	]);
+		},
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+		[]
+	);
 
 	useEffect(() => {
 		socket.on("opponentJoined", ({ roomData }) => {
@@ -584,7 +576,11 @@ function LiveGame({
 				<>
 					<Row gutter={[16, 16]}>
 						<Col span={24} type="flex" align="middle">
-							{user && <Tag color="blue">username: {user.username}</Tag>}
+							{user && (
+								<Tag color="blue">
+									username: {user.username}
+								</Tag>
+							)}
 							{viewMatch && <Tag color="orange">View Mode</Tag>}
 						</Col>
 					</Row>

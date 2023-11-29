@@ -19,17 +19,23 @@ const socketServer = (server) => {
 			try {
 				const roomId = uuidV4();
 				const viewId = uuidV4();
-				await socket.join(roomId);
+				// await socket.join(roomId);
 				rooms.set(roomId, {
 					roomId,
 					viewId,
+					players: [],
+					viewers: [],
 					// fen: null,
-					players: [{ id: socket.id, username: args?.username }],
+					// players: [{ id: socket.id, username: args?.username }],
 				});
+				const room = rooms.get(roomId);
+
 				io.emit("setLiveGames", {
 					liveGames: Array.from(rooms.values()),
 				});
-				callback(rooms.get(roomId));
+				callback(room);
+
+				console.log(room);
 			} catch (error) {
 				console.log(error);
 			}
@@ -37,21 +43,54 @@ const socketServer = (server) => {
 
 		socket.on("joinPlayRoom", async (args, callback) => {
 			try {
-				// console.log("plaroomjoin");
 				const room = rooms.get(args.roomId);
 				let error, message;
+
+				if (room) {
+					//checks if socket.id already joined game
+					if (
+						room.players.filter((e) => e.id === socket.id).length >
+						0
+					) {
+						callback({ roomData: room });
+						return;
+					}
+
+					//checks if username already joined game incase of new socket id due to refresh and updates socket id
+					if (
+						args.username &&
+						room.players.filter((e) => e.username === args.username)
+							.length > 0
+					) {
+						await socket.join(room.roomId);
+						const playersUpdate = room.players.map((player) => {
+							if (player.username === args.username) {
+								return {
+									...player,
+									id: socket.id,
+								};
+							}
+							return player;
+						});
+
+						const roomUpdate = {
+							...room,
+							players: playersUpdate,
+						};
+
+						rooms.set(room.roomId, roomUpdate);
+
+						callback({ roomData: roomUpdate });
+
+						// console.log("h93");
+						// console.log(roomUpdate);
+						return;
+					}
+				}
 
 				if (!room) {
 					error = true;
 					message = "room does not exist";
-				} else if (
-					room.players.filter((e) => e.id === socket.id).length > 0
-				) {
-					// console.log(room.players.filter((e) => e.id === socket.id))
-					callback(room);
-					return;
-					// error = true;
-					// message = "already a player";
 				} else if (room.players.length >= 2) {
 					error = true;
 					message = "room is full";
@@ -68,20 +107,26 @@ const socketServer = (server) => {
 					return;
 				}
 
-				await socket.join(args.roomId);
+				await socket.join(room.roomId);
 
 				const roomUpdate = {
 					...room,
 					players: [
 						...room.players,
-						{ id: socket.id, username: args?.username },
+						{
+							id: socket.id,
+							username: args?.username,
+							orientation:
+								room.players.length > 0 ? "black" : "white",
+						},
 					],
 				};
 
+				// console.log("h94");
 				rooms.set(args.roomId, roomUpdate);
 
 				// console.log(roomUpdate)
-				callback(roomUpdate);
+				callback({ roomData: roomUpdate });
 				io.emit("setLiveGames", {
 					liveGames: Array.from(rooms.values()),
 				});
@@ -117,10 +162,62 @@ const socketServer = (server) => {
 
 					return;
 				}
+
+				//checks if socket.id already joined game
+				if (room.viewers.filter((e) => e.id === socket.id).length > 0) {
+					callback({ roomData: room });
+					return;
+				}
+
+				//checks if username already joined game incase of new socket id due to refresh and updates socket id
+				if (
+					args.username &&
+					room.viewers.filter((e) => e.username === args.username)
+						.length > 0
+				) {
+					await socket.join(room.viewId);
+					const viewersUpdate = room.viewers.map((viewer) => {
+						if (viewer.username === args.username) {
+							return {
+								...viewer,
+								id: socket.id,
+							};
+						}
+						return viewer;
+					});
+
+					const roomUpdate = {
+						...room,
+						viewers: viewersUpdate,
+					};
+
+					rooms.set(room.roomId, roomUpdate);
+
+					callback({ roomData: roomUpdate });
+
+					return;
+				}
+
 				await socket.join(room.viewId);
 				// console.log(room);
+				const roomUpdate = {
+					...room,
+					viewers: [
+						...room.viewers,
+						{ id: socket.id, username: args?.username },
+					],
+				};
 
-				callback(room);
+				rooms.set(room.roomId, roomUpdate);
+
+				socket
+					.to(room.roomId)
+					.emit("viewerJoined", { viewers: roomUpdate.viewers });
+				socket
+					.to(room.viewId)
+					.emit("viewerJoined", { viewers: roomUpdate.viewers });
+
+				callback(roomUpdate);
 			} catch (error) {
 				console.log(error);
 			}

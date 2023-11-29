@@ -14,16 +14,17 @@ import ForwardAuthenticated from "./hoc/ForwardAuthenticated";
 import NotFound from "./components/NotFound";
 
 function App() {
-	const [firstPlayer, setFirstPlayer] = useState(false);
+	// const [firstPlayer, setFirstPlayer] = useState(false);
 	const [room, setRoom] = useState("");
 	const [orientation, setOrientation] = useState("");
 	const [players, setPlayers] = useState([]);
+	const [viewers, setViewers] = useState([]);
 	const { user } = useAuthContext();
 	const [mongoSavedGames, setMongoSavedGames] = useState([]);
 
 	// useEffect(() => {
-	// 	console.log("Something changed room state");
-	// 	console.log(room);
+		// 	console.log("Something changed room state");
+		// 	console.log(room);
 	// }, [room]);
 
 	useEffect(() => {
@@ -64,6 +65,7 @@ function App() {
 		setRoom("");
 		setOrientation("");
 		setPlayers([]);
+		setViewers([]);
 	}, []);
 
 	const handleMongoSavesChange = (games) => {
@@ -75,13 +77,18 @@ function App() {
 	const handlePlayersChange = (players) => {
 		setPlayers(players);
 	};
+
+	const handleViewersChange = (viewers) => {
+		setViewers(viewers);
+	};
+
 	const handleOrientationChange = (orientation) => {
 		setOrientation(orientation);
 	};
 
-	const handleFirstPlayerChange = (firstPlayer) => {
-		setFirstPlayer(firstPlayer);
-	};
+	// const handleFirstPlayerChange = (firstPlayer) => {
+	// 	setFirstPlayer(firstPlayer);
+	// };
 
 	// useEffect(() => {
 	// 	handleRoomChange("8278723");
@@ -131,16 +138,18 @@ function App() {
 								<Home
 									room={room}
 									players={players}
+									viewers={viewers}
 									orientation={orientation}
-									firstPlayer={firstPlayer}
+									// firstPlayer={firstPlayer}
 									handleRoomChange={handleRoomChange}
 									handlePlayersChange={handlePlayersChange}
 									handleOrientationChange={
 										handleOrientationChange
 									}
-									handleFirstPlayerChange={
-										handleFirstPlayerChange
-									}
+									handleViewersChange={handleViewersChange}
+									// handleFirstPlayerChange={
+									// 	handleFirstPlayerChange
+									// }
 									handleCleanup={handleCleanup}
 									mongoSavedGames={mongoSavedGames}
 									handleMongoSavesChange={
@@ -164,16 +173,18 @@ function App() {
 								<LiveGame
 									room={room}
 									players={players}
+									viewers={viewers}
 									orientation={orientation}
-									firstPlayer={firstPlayer}
+									// firstPlayer={firstPlayer}
 									handleRoomChange={handleRoomChange}
 									handlePlayersChange={handlePlayersChange}
 									handleOrientationChange={
 										handleOrientationChange
 									}
-									handleFirstPlayerChange={
-										handleFirstPlayerChange
-									}
+									handleViewersChange={handleViewersChange}
+									// handleFirstPlayerChange={
+									// 	handleFirstPlayerChange
+									// }
 									handleCleanup={handleCleanup}
 								/>
 							</BaseLayout>

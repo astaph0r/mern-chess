@@ -17,25 +17,25 @@ import {
 } from "@ant-design/icons";
 
 function Home({
-	firstPlayer,
-	room,
+	// firstPlayer,
+	// room,
 	mongoSavedGames,
 	// handleMongoSavesChange,
-	handleRoomChange,
-	handleOrientationChange,
-	handlePlayersChange,
-	handleFirstPlayerChange,
+	// handleRoomChange,
+	// handleOrientationChange,
+	// handlePlayersChange,
+	// handleFirstPlayerChange,
 }) {
 	const { user } = useAuthContext();
 	const [, hashNavigate] = useHashLocation();
 	const [liveGames, setLiveGames] = useState([]);
 	const localGames = Object.keys(localStorage);
-	useEffect(() => {
-		if (firstPlayer) {
-			hashNavigate(`/live/play/${room}`);
-		}
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [room]);
+	// useEffect(() => {
+	// 	if (firstPlayer) {
+	// 		hashNavigate(`/live/play/${room}`);
+	// 	}
+	// 	// eslint-disable-next-line react-hooks/exhaustive-deps
+	// }, [room]);
 
 	useEffect(() => {
 		// console.log("hi");
@@ -68,10 +68,11 @@ function Home({
 								{ username: user ? user.username : null },
 								(room) => {
 									// console.log(room);
-									handleRoomChange(room.roomId);
-									handleOrientationChange("white");
-									handlePlayersChange(room.players);
-									handleFirstPlayerChange(true);
+									hashNavigate(`/live/play/${room.roomId}`)
+									// handleRoomChange(room.roomId);
+									// handleOrientationChange("white");
+									// handlePlayersChange(room.players);
+									// handleFirstPlayerChange(true);
 								}
 							);
 						}}

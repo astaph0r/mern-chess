@@ -34,8 +34,6 @@ const socketServer = (server) => {
 					liveGames: Array.from(rooms.values()),
 				});
 				callback(room);
-
-				console.log(room);
 			} catch (error) {
 				console.log(error);
 			}
@@ -52,7 +50,29 @@ const socketServer = (server) => {
 						room.players.filter((e) => e.id === socket.id).length >
 						0
 					) {
-						callback({ roomData: room });
+						const playersUpdate = room.players.map((player) => {
+							return {
+								...player,
+								online: true,
+							};
+						});
+
+						const roomUpdate = {
+							...room,
+							players: playersUpdate,
+						};
+
+						rooms.set(room.roomId, roomUpdate);
+
+						socket.to(room.roomId).emit("playerRejoined", {
+							players: playersUpdate
+						});
+						socket.to(room.viewId).emit("playerRejoined", {
+							players: playersUpdate
+						});
+
+						callback({ roomData: roomUpdate });
+						// console.log("hello2");
 						return;
 					}
 
@@ -68,6 +88,7 @@ const socketServer = (server) => {
 								return {
 									...player,
 									id: socket.id,
+									online: true,
 								};
 							}
 							return player;
@@ -80,10 +101,18 @@ const socketServer = (server) => {
 
 						rooms.set(room.roomId, roomUpdate);
 
+						socket.to(room.roomId).emit("playerRejoined", {
+							players: playersUpdate
+						});
+						socket.to(room.viewId).emit("playerRejoined", {
+							players: playersUpdate
+						});
+
 						callback({ roomData: roomUpdate });
 
 						// console.log("h93");
 						// console.log(roomUpdate);
+						// console.log("hello3");
 						return;
 					}
 				}
@@ -91,9 +120,11 @@ const socketServer = (server) => {
 				if (!room) {
 					error = true;
 					message = "room does not exist";
+					// console.log("hello6");
 				} else if (room.players.length >= 2) {
 					error = true;
 					message = "room is full";
+					// console.log("hello5");
 				}
 
 				if (error) {
@@ -116,26 +147,27 @@ const socketServer = (server) => {
 						{
 							id: socket.id,
 							username: args?.username,
+							online: true,
 							orientation:
 								room.players.length > 0 ? "black" : "white",
 						},
 					],
 				};
 
-				// console.log("h94");
 				rooms.set(args.roomId, roomUpdate);
 
-				// console.log(roomUpdate)
 				callback({ roomData: roomUpdate });
 				io.emit("setLiveGames", {
 					liveGames: Array.from(rooms.values()),
 				});
 				socket
 					.to(room.roomId)
-					.emit("opponentJoined", { roomData: roomUpdate });
+					.emit("playerJoined", { roomData: roomUpdate });
 				socket
 					.to(room.viewId)
-					.emit("opponentJoined", { roomData: roomUpdate });
+					.emit("playerJoined", { roomData: roomUpdate });
+				
+				// console.log("hello1");
 			} catch (error) {
 				console.log(error);
 			}
@@ -143,7 +175,6 @@ const socketServer = (server) => {
 
 		socket.on("joinViewRoom", async (args, callback) => {
 			try {
-				// console.log("viewroomjoin");
 				const room = rooms.get(args.roomId);
 				let error, message;
 
@@ -210,14 +241,14 @@ const socketServer = (server) => {
 
 				rooms.set(room.roomId, roomUpdate);
 
+				callback({ roomData: roomUpdate });
+
 				socket
 					.to(room.roomId)
 					.emit("viewerJoined", { viewers: roomUpdate.viewers });
 				socket
 					.to(room.viewId)
 					.emit("viewerJoined", { viewers: roomUpdate.viewers });
-
-				callback(roomUpdate);
 			} catch (error) {
 				console.log(error);
 			}
@@ -293,57 +324,18 @@ const socketServer = (server) => {
 				// console.log("closeRoom");
 				const room = rooms.get(data.roomId);
 				if (room) {
-					const player = room.players.find(
-						(player) => player.id === socket.id
-					);
-					// console.log(room.roomId)
-					socket.to(room.roomId).emit("closeRoom", {
-						roomId: room.roomId,
-						player: player,
-					});
-					socket.to(room.viewId).emit("closeRoom", {
-						roomId: room.viewId,
-						player: player,
-					});
-
-					const playSockets = await io.in(room.roomId).fetchSockets();
-					const viewSockets = await io.in(room.viewId).fetchSockets();
-
-					playSockets.forEach((s) => {
-						s.leave(room.roomId);
-					});
-
-					viewSockets.forEach((s) => {
-						s.leave(room.viewId);
-					});
-
-					rooms.delete(room.roomId);
-					io.emit("setLiveGames", {
-						liveGames: Array.from(rooms.values()),
-					});
-				}
-			} catch (error) {
-				console.log(error);
-			}
-		});
-
-		socket.on("disconnect", () => {
-			try {
-				// console.log("disconnect");
-				const gameRooms = Array.from(rooms.values());
-				// console.log("gameRooms", gameRooms);
-				gameRooms.forEach(async (room) => {
-					const player = room.players.find(
-						(player) => player.id === socket.id
-					);
-					if (player) {
-						socket.to(room.roomId).emit("playerDisconnected", {
+					if (room.players.some((x) => x.id === socket.id)) {
+						const player = room.players.find(
+							(player) => player.id === socket.id
+						);
+						// console.log(room.roomId)
+						socket.to(room.roomId).emit("playerQuit", {
+							roomId: room.roomId,
+							quitter: player,
+						});
+						socket.to(room.viewId).emit("playerQuit", {
 							roomId: room.viewId,
-							player: player,
-						}); // <- 4
-						socket.to(room.viewId).emit("playerDisconnected", {
-							roomId: room.viewId,
-							player: player,
+							quitter: player,
 						});
 
 						const playSockets = await io
@@ -365,6 +357,151 @@ const socketServer = (server) => {
 						io.emit("setLiveGames", {
 							liveGames: Array.from(rooms.values()),
 						});
+					}
+					if (room.viewers.some((x) => x.id === socket.id)) {
+						const viewer = room.viewers.find(
+							(viewer) => viewer.id === socket.id
+						);
+						await socket.leave(room.viewId);
+
+						const viewersUpdate = room.viewers.filter(
+							(viewer) => viewer.id !== socket.id
+						);
+						const roomUpdate = {
+							...room,
+							viewers: viewersUpdate,
+						};
+						console.log(viewersUpdate);
+
+						rooms.set(room.roomId, roomUpdate);
+
+						socket
+							.to(room.roomId)
+							.emit("viewerLeft", {
+								viewers: roomUpdate.viewers,
+							});
+						socket
+							.to(room.viewId)
+							.emit("viewerLeft", {
+								viewers: roomUpdate.viewers,
+							});
+					}
+				}
+			} catch (error) {
+				console.log(error);
+			}
+		});
+
+		socket.on("disconnect", () => {
+			try {
+				const gameRooms = Array.from(rooms.values());
+				gameRooms.forEach(async (room) => {
+					// const player = room.players.find(
+					// 	(player) => player.id === socket.id
+					// );
+					// if (player) {
+					// 	socket.to(room.roomId).emit("playerDisconnected", {
+					// 		roomId: room.viewId,
+					// 		player: player,
+					// 	}); // <- 4
+					// 	socket.to(room.viewId).emit("playerDisconnected", {
+					// 		roomId: room.viewId,
+					// 		player: player,
+					// 	});
+
+					// 	const playSockets = await io
+					// 		.in(room.roomId)
+					// 		.fetchSockets();
+					// 	const viewSockets = await io
+					// 		.in(room.viewId)
+					// 		.fetchSockets();
+
+					// 	playSockets.forEach((s) => {
+					// 		s.leave(room.roomId);
+					// 	});
+
+					// 	viewSockets.forEach((s) => {
+					// 		s.leave(room.viewId);
+					// 	});
+
+					// 	rooms.delete(room.roomId);
+					// 	io.emit("setLiveGames", {
+					// 		liveGames: Array.from(rooms.values()),
+					// 	});
+					// }
+					if (room.players.some((x) => x.id === socket.id)) {
+						const playersUpdate = room.players.map((player) => {
+							if (player.id === socket.id) {
+								return {
+									...player,
+									online: false,
+								};
+							}
+							return player;
+						});
+
+						const roomUpdate = {
+							...room,
+							players : playersUpdate,
+						};
+
+						rooms.set(room.roomId, roomUpdate);
+
+
+						socket.to(room.roomId).emit("playerDisconnected", {
+							players: playersUpdate
+						});
+						socket.to(room.viewId).emit("playerDisconnected", {
+							players: playersUpdate
+						});
+
+						// const playSockets = await io
+						// 	.in(room.roomId)
+						// 	.fetchSockets();
+						// const viewSockets = await io
+						// 	.in(room.viewId)
+						// 	.fetchSockets();
+
+						// playSockets.forEach((s) => {
+						// 	s.leave(room.roomId);
+						// });
+
+						// viewSockets.forEach((s) => {
+						// 	s.leave(room.viewId);
+						// });
+
+						// rooms.delete(room.roomId);
+						// io.emit("setLiveGames", {
+						// 	liveGames: Array.from(rooms.values()),
+						// });
+					}
+					if (room.viewers.some((x) => x.id === socket.id)) {
+						const viewer = room.viewers.find(
+							(viewer) => viewer.id === socket.id
+						);
+						await socket.leave(room.viewId);
+
+						const viewersUpdate = room.viewers.filter(
+							(viewer) => viewer.id !== socket.id
+						);
+						const roomUpdate = {
+							...room,
+							viewers: viewersUpdate,
+						};
+						console.log(viewersUpdate);
+
+						rooms.set(room.roomId, roomUpdate);
+
+						socket
+							.to(room.roomId)
+							.emit("viewerLeft", {
+								viewers: roomUpdate.viewers,
+							});
+						socket
+							.to(room.viewId)
+							.emit("viewerLeft", {
+								viewers: roomUpdate.viewers,
+							});
 					}
 				});
 			} catch (error) {

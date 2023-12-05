@@ -41,19 +41,24 @@ const boardWrapper = {
 function LiveGame({
 	room,
 	players,
+	viewers,
 	orientation,
 	// firstPlayer,
 	handleRoomChange,
 	handleOrientationChange,
 	handlePlayersChange,
+	handleViewersChange,
 	// handleFirstPlayerChange,
 	handleCleanup,
 }) {
 	const game = useMemo(() => new Chess(), []);
 	const [fen, setFen] = useState(game.fen());
 	const [over, setOver] = useState("");
+	const [message, setMessage] = useState("--");
+	const [timer, setTimer] = useState(10);
 	const [moveFrom, setMoveFrom] = useState(null);
 	const [moveTo, setMoveTo] = useState(null);
+	const [timeoutId, setTimeoutId] = useState(null);
 	const [showPromotionDialog, setShowPromotionDialog] = useState(false);
 	// eslint-disable-next-line no-unused-vars
 	const [moveSquares, setMoveSquares] = useState({});
@@ -70,6 +75,20 @@ function LiveGame({
 	const { user } = useAuthContext();
 
 	const [, hashNavigate] = useHashLocation();
+
+	const GetTimeLeft = (timeout) => {
+		return Math.ceil(
+			(timeout._idleStart + timeout._idleTimeout - Date.now()) / 1000
+		);
+	};
+
+	const FinishGame = () => {
+		console.log("Game ended");
+	};
+	// const InterruptTimeout = () => {
+	// 	setTimer(0);
+	// 	setMessage('');
+	// }
 
 	// useEffect(() => {
 	// 	console.log(`room: ${room}, players ${players}, fen: ${fen}`);
@@ -101,6 +120,7 @@ function LiveGame({
 							// console.log("response:", r);
 							handleRoomChange(r.roomData.roomId);
 							handlePlayersChange(r.roomData.players);
+							handleViewersChange(r.roomData.viewers);
 							handleOrientationChange(
 								r.roomData.players.filter(
 									(e) =>
@@ -126,14 +146,14 @@ function LiveGame({
 							return console.log(r.message);
 						}
 						// console.log("response:", r);
-						if (r.fen) {
-							console.log("hi2");
-							game.load(r.fen);
+						if (r.roomData.fen) {
+							game.load(r.roomData.fen);
 							setFen(game.fen());
 							// makeAMove(r.lastMove)
 						}
-						handleRoomChange(r.viewId);
-						handlePlayersChange(r.players);
+						handleRoomChange(r.roomData.roomId);
+						handlePlayersChange(r.roomData.players);
+						handleViewersChange(r.roomData.viewers);
 					}
 				);
 				// }
@@ -144,32 +164,77 @@ function LiveGame({
 	);
 
 	useEffect(() => {
-		socket.on("opponentJoined", ({ roomData }) => {
-			// console.log("roomData", roomData);
+		socket.on("playerJoined", ({ roomData }) => {
 			handlePlayersChange(roomData.players);
-		});
-	}, [handlePlayersChange]);
-
-	useEffect(() => {
-		socket.on("playerDisconnected", ({ player }) => {
-			console.log("playerDisconnected");
-			setOver(
-				`${
-					player.username ? player.username : player.id
-				} has disconnected.`
-			);
-			handleCleanup();
 		});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
 
 	useEffect(() => {
-		socket.on("closeRoom", ({ player }) => {
-			console.log("closeRoom");
-			setOver(
-				`${player.username ? player.username : player.id} has quit.`
-			);
-			handleCleanup();
+		socket.on("viewerJoined", ({ viewers }) => {
+			handleViewersChange(viewers);
+		});
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	// useEffect(() => {
+	// 	socket.on("playerDisconnected", ({ player }) => {
+	// 		console.log("playerDisconnected");
+	// 		setOver(
+	// 			`${
+	// 				player.username ? player.username : player.id
+	// 			} has disconnected.`
+	// 		);
+	// 		// handleCleanup();
+	// 	});
+	// 	// eslint-disable-next-line react-hooks/exhaustive-deps
+	// }, []);
+
+	useEffect(() => {
+		socket.on("playerQuit", () => {
+			console.log("playerQuit");
+			setOver("You WON! Opponent quit.");
+			// handleCleanup();
+		});
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	useEffect(() => {
+		socket.on("viewerLeft", ({ viewers }) => {
+			handleViewersChange(viewers);
+		});
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	useEffect(() => {
+		if (timeoutId && timer>0) {
+			setTimer(GetTimeLeft(timeoutId));
+			setMessage(`Waiting for reconnection. [${timer} seconds]`);
+		}
+	}, [timeoutId, timer]);
+
+	useEffect(() => {
+		socket.on("playerDisconnected", ({ players }) => {
+			handlePlayersChange(players);
+
+			//need to update timer every second instead of just setting initially
+			const timeout = setTimeout(FinishGame, 10000);
+			setTimeoutId(timeout);
+
+			//need to set a countdown and also to break countdown if user rejoins
+		});
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, []);
+
+	useEffect(() => {
+		socket.on("playerRejoined", ({ players }) => {
+			handlePlayersChange(players);
+			clearTimeout(timeoutId);
+			setTimeoutId(null);
+			setTimer(0);
+			setMessage("--");
+
+			//need to set a countdown and also to break countdown if user rejoins
 		});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
@@ -181,6 +246,8 @@ function LiveGame({
 					// move,
 					roomId: room,
 					fen,
+
+					//got some error at this on the socket server side that roomId is undefined, should happen though, happended when opponent disonnected
 				});
 			}
 		}
@@ -418,6 +485,27 @@ function LiveGame({
 						</Col>
 						<Col
 							xs={{
+								span: 24,
+								order: 4,
+							}}
+							sm={{
+								span: 24,
+								order: 4,
+							}}
+						>
+							<Card bordered={false}>
+								<Statistic
+									title={"Message"}
+									value={message}
+									// precision={2}
+									valueStyle={{
+										color: "#3f8600",
+									}}
+								/>
+							</Card>
+						</Col>
+						<Col
+							xs={{
 								span: 12,
 								order: 4,
 							}}
@@ -540,11 +628,18 @@ function LiveGame({
 									<Button
 										type="primary"
 										onClick={() => {
-											if (playMatch && !over) {
-												socket.emit("closeRoom", {
-													roomId: room,
-												});
-											}
+											// if (playMatch && !over) {
+											socket.emit("closeRoom", {
+												roomId: room,
+												// closeType: "play",
+											});
+											// }
+											// if (viewMatch && !over) {
+											// 	socket.emit("closeRoom", {
+											// 		roomId: room,
+											// 		// closeType: "view",
+											// 	});
+											// }
 											handleCleanup();
 											hashNavigate("/");
 										}}
@@ -656,37 +751,16 @@ function LiveGame({
 									Players
 								</Typography.Title>
 							}
-							// pagination={{
-							// 	pageSize: 2,
-							// 	size: "small",
-							// }}
 							bordered
 							dataSource={players}
 							renderItem={(player) => (
 								<List.Item>
-									<Typography.Text
-										target="_blank"
-										// onClick={() => {
-										// 	hashNavigate(`/single/${item}`);
-										// 	loadLocalGame(item);
-										// }}
-									>
+									<Typography.Text>
+										{player.online ? "🟢 " : "🔴 "}
 										{player.username
 											? player.username
 											: player.id}
 									</Typography.Text>
-									{/* 
-									<Button
-										size="small"
-										onClick={() => {
-											localStorage.removeItem(item);
-											setLocalSavedGames(
-												Object.keys(localStorage)
-											);
-										}}
-									> */}
-									{/* <DeleteOutlined /> */}
-									{/* </Button> */}
 								</List.Item>
 							)}
 						/>
@@ -719,17 +793,13 @@ function LiveGame({
 								size: "small",
 							}}
 							bordered
-							// dataSource={localSavedGames}
-							renderItem={(item) => (
+							dataSource={viewers}
+							renderItem={(viewer) => (
 								<List.Item>
-									<Typography.Text
-										target="_blank"
-										// onClick={() => {
-										// 	hashNavigate(`/single/${item}`);
-										// 	loadLocalGame(item);
-										// }}
-									>
-										{item}
+									<Typography.Text>
+										{viewer.username
+											? viewer.username
+											: viewer.id}
 									</Typography.Text>
 								</List.Item>
 							)}
@@ -738,71 +808,19 @@ function LiveGame({
 				</Row>
 			</Col>
 		</Row>
-
-		// <>
-		// 	<Typography.Title level={3}>
-		// 		{!over
-		// 			? params.mode === "play"
-		// 				? players.length === 2
-		// 					? `Play Mode: Started.\nYour Color: ${orientation} | Current Turn: ${
-		// 							game.turn() === "w" ? "white" : "black"
-		// 					}`
-		// 					: "Play Mode: Waiting for Opponent to join"
-		// 				: players.length === 2
-		// 				? `View Mode: Started.\nCurrent Turn: ${
-		// 						game.turn() === "w" ? "white" : "black"
-		// 				}`
-		// 				: "View Mode: Waiting for Opponent to join"
-		// 			: `Game Over! ${over}`}
-		// 	</Typography.Title>
-		// 	<div style={boardWrapper}>
-		// 		<Chessboard
-		// 			id="ClickToMove"
-		// 			animationDuration={200}
-		// 			boardOrientation={orientation}
-		// 			arePiecesDraggable={false}
-		// 			position={fen}
-		// 			onSquareClick={onSquareClick}
-		// 			onPromotionPieceSelect={onPromotionPieceSelect}
-		// 			customBoardStyle={{
-		// 				borderRadius: "4px",
-		// 				boxShadow: "0 2px 10px rgba(0, 0, 0, 0.5)",
-		// 			}}
-		// 			customSquareStyles={{
-		// 				...moveSquares,
-		// 				...optionSquares,
-		// 			}}
-		// 			promotionToSquare={moveTo}
-		// 			showPromotionDialog={showPromotionDialog}
-		// 		/>
-		// 		<Space style={{ marginTop: 24 }} wrap>
-		// 			<Button
-		// 				type="primary"
-		// 				onClick={() => {
-		// 					if (params.mode === "play") {
-		// 						socket.emit("closeRoom", { roomId: room });
-		// 					}
-		// 					handleCleanup();
-		// 					hashNavigate("/");
-		// 				}}
-		// 			>
-		// 				{params.mode === "play" ? "Quit" : "Exit"}
-		// 			</Button>
-		// 		</Space>
-		// 	</div>
-		// </>
 	);
 }
 
 LiveGame.propTypes = {
 	room: PropTypes.string,
 	players: PropTypes.array,
+	viewers: PropTypes.array,
 	orientation: PropTypes.string,
 	firstPlayer: PropTypes.bool,
 	handleRoomChange: PropTypes.func,
 	handlePlayersChange: PropTypes.func,
 	handleOrientationChange: PropTypes.func,
-	handleFirstPlayerChange: PropTypes.func,
+	handleViewersChange: PropTypes.func,
 	handleCleanup: PropTypes.func,
 };
 

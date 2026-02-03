@@ -1,6 +1,6 @@
 import { Chessboard } from "react-chessboard";
 import { Chess } from "chess.js";
-import { useState, useMemo, useCallback, useEffect } from "react";
+import { useState, useMemo, useCallback, useEffect, useRef } from "react";
 import { useRoute } from "wouter";
 import useHashLocation from "../hooks/useHashLocation";
 
@@ -11,13 +11,15 @@ import black from "../assets/black.png";
 import {
 	Statistic,
 	Card,
-	Tag,
+	// Tag,
 	// Grid,
 	Col,
 	Row,
 	List,
 	Space,
 	Button,
+	Select,
+	Spin,
 	Typography,
 	theme,
 } from "antd";
@@ -36,6 +38,7 @@ const boardWrapper = {
 	maxWidth: "75vh",
 	margin: "1rem auto",
 };
+const START_FEN = new Chess().fen();
 
 // const { useBreakpoint } = Grid;
 
@@ -45,6 +48,15 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 	const game = useMemo(() => new Chess(), []); // <- 1
 	const [fen, setFen] = useState(game.fen());
 	const [over, setOver] = useState("");
+	const [engineThinking, setEngineThinking] = useState(false);
+	const [engineDepth, setEngineDepth] = useState(12);
+	const engineTimeoutRef = useRef(null);
+	const engineBusyRef = useRef(false);
+	const makeAMoveRef = useRef(null);
+	const lastEngineFenRef = useRef(null);
+	const engineMoveWorkerRef = useRef(null);
+	const humanColor = "w";
+	const engineColor = humanColor === "w" ? "b" : "w";
 	const [moveFrom, setMoveFrom] = useState(null);
 	const [moveTo, setMoveTo] = useState(null);
 	const [showPromotionDialog, setShowPromotionDialog] = useState(false);
@@ -57,6 +69,29 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 	const [localSavedGames, setLocalSavedGames] = useState([]);
 	// const [cloudSavedGames, setCloudSavedGames] = useState([]);
 	const { token } = theme.useToken();
+	const turn = fen.split(" ")[1] === "w" ? "w" : "b";
+
+	const clearEngineTimeout = () => {
+		if (engineTimeoutRef.current) {
+			clearTimeout(engineTimeoutRef.current);
+			engineTimeoutRef.current = null;
+		}
+	};
+
+	const stopEngineWorker = () => {
+		if (engineMoveWorkerRef.current) {
+			engineMoveWorkerRef.current.terminate();
+			engineMoveWorkerRef.current = null;
+		}
+	};
+
+	const resetEngineState = () => {
+		engineBusyRef.current = false;
+		lastEngineFenRef.current = null;
+		setEngineThinking(false);
+		clearEngineTimeout();
+		stopEngineWorker();
+	};
 
 	useEffect(() => {
 		setLocalSavedGames(Object.keys(localStorage));
@@ -75,15 +110,93 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 	}, []);
 
 	const loadLocalGame = (key) => {
-		game.load(localStorage.getItem(key));
+		const savedFen = localStorage.getItem(key);
+		if (!savedFen) return;
+		game.load(savedFen);
 		setFen(game.fen());
+		setOver("");
+		resetEngineState();
 	};
 
 	const loadMongoGame = (key) => {
 		const mongoSave = mongoSavedGames.find((save) => save.gameId === key);
+		if (!mongoSave?.fen) return;
 		game.load(mongoSave.fen);
 		setFen(game.fen());
+		setOver("");
+		resetEngineState();
 	};
+
+	const maybeTriggerEngineMove = useCallback(() => {
+		if (engineThinking || over) return;
+		if (game.turn() !== engineColor) return;
+
+		const positionCmd =
+			game.fen() !== START_FEN
+				? `position fen ${game.fen()}`
+				: "position startpos";
+
+		if (engineBusyRef.current) return;
+		if (lastEngineFenRef.current === game.fen()) return;
+		engineBusyRef.current = true;
+		setEngineThinking(true);
+		lastEngineFenRef.current = game.fen();
+		if (engineTimeoutRef.current) {
+			clearTimeout(engineTimeoutRef.current);
+		}
+		engineTimeoutRef.current = setTimeout(() => {
+			engineBusyRef.current = false;
+			setEngineThinking(false);
+			if (engineMoveWorkerRef.current) {
+				engineMoveWorkerRef.current.terminate();
+				engineMoveWorkerRef.current = null;
+			}
+		}, 5000);
+
+		const baseUrl = import.meta.env.BASE_URL || "/";
+			const worker = new Worker(`${baseUrl}stockfish.wasm.js`);
+			engineMoveWorkerRef.current = worker;
+			worker.addEventListener("message", (event) => {
+				const line = typeof event.data === "string" ? event.data : "";
+			if (line === "uciok") {
+				worker.postMessage("isready");
+				return;
+			}
+				if (line === "readyok") {
+					worker.postMessage(positionCmd);
+					worker.postMessage(`go depth ${engineDepth}`);
+					return;
+				}
+			if (line.startsWith("bestmove")) {
+				const best = line.split(" ")[1];
+				if (best && best !== "(none)") {
+					const from = best.slice(0, 2);
+					const to = best.slice(2, 4);
+					const promotion = best.slice(4, 5) || "q";
+					makeAMoveRef.current?.({
+						from,
+						to,
+						promotion,
+					});
+				}
+				setEngineThinking(false);
+				engineBusyRef.current = false;
+				if (engineTimeoutRef.current) {
+					clearTimeout(engineTimeoutRef.current);
+					engineTimeoutRef.current = null;
+				}
+				worker.terminate();
+				engineMoveWorkerRef.current = null;
+			}
+		});
+		worker.postMessage("uci");
+	}, [engineThinking, over, game, engineColor, engineDepth]);
+
+	useEffect(() => {
+		maybeTriggerEngineMove();
+	}, [fen, maybeTriggerEngineMove]);
+
+	// engine init moved below makeAMove for shared reset logic
 
 	const fetchSaveMongo = async () => {
 		try {
@@ -167,12 +280,6 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 				const result = game.move(move);
 				setFen(game.fen());
 
-				console.log(
-					"over, checkmate",
-					game.isGameOver(),
-					game.isCheckmate()
-				);
-
 				if (game.isGameOver()) {
 					if (game.isCheckmate()) {
 						setOver(
@@ -184,9 +291,11 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 						setOver("Draw");
 					} else if (game.isStalemate()) {
 						setOver("Stalemate");
-					}else {
+					} else {
 						setOver("Game over");
 					}
+				} else {
+					setOver("");
 				}
 
 				return result;
@@ -194,8 +303,13 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 				return null;
 			}
 		},
-		[game]
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+		[game, maybeTriggerEngineMove]
 	);
+
+	useEffect(() => {
+		makeAMoveRef.current = makeAMove;
+	}, [makeAMove]);
 
 	function getMoveOptions(square) {
 		const moves = game.moves({
@@ -227,6 +341,7 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 	}
 
 	function onSquareClick(square) {
+		if (over || engineThinking || game.turn() !== humanColor) return;
 		if (!moveFrom) {
 			const hasMoveOptions = getMoveOptions(square);
 			if (hasMoveOptions) setMoveFrom(square);
@@ -281,6 +396,7 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 	}
 
 	function onPromotionPieceSelect(piece) {
+		if (over || engineThinking || game.turn() !== humanColor) return false;
 		const moveData = {
 			from: moveFrom,
 			to: moveTo,
@@ -329,13 +445,36 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 							<Card bordered={false}>
 								<Statistic
 									title="Game [Single]"
-									value={
-										over
-											? over
-											: "---"
-									}
+									value={over ? over : "---"}
 									precision={2}
 									valueStyle={{ color: "#3f8600" }}
+								/>
+							</Card>
+						</Col>
+						<Col
+							xs={{
+								span: 24,
+								order: 6,
+							}}
+							sm={{
+								span: 24,
+								order: 6,
+							}}
+						>
+							<Card bordered={false}>
+								<Typography.Title level={5}>
+									Difficulty
+								</Typography.Title>
+								<Select
+									style={{ width: "100%" }}
+									value={engineDepth}
+									onChange={(value) => setEngineDepth(value)}
+									options={[
+										{ value: 8, label: "Easy" },
+										{ value: 12, label: "Medium" },
+										{ value: 16, label: "Hard" },
+										{ value: 20, label: "Expert" },
+									]}
 								/>
 							</Card>
 						</Col>
@@ -352,9 +491,16 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 							<Card bordered={false}>
 								<Statistic
 									title="Status"
-									value={over? "Game Over" : game.inCheck()? "Check" : "Active"}
+									value={
+										over
+											? "Game Over"
+											: engineThinking
+												? "Engine Thinking"
+												: game.inCheck()
+													? "Check"
+													: "Active"
+									}
 									valueStyle={{ color: "#3f8600" }}
-									// prefix={<ArrowUpOutlined />}
 								/>
 							</Card>
 						</Col>
@@ -371,12 +517,10 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 							<Card bordered={false}>
 								<Statistic
 									title="Current Turn"
-									value={
-										game.turn() === "w" ? "White" : "Black"
-									}
+									value={turn === "w" ? "White" : "Black"}
 									valueStyle={{ color: token.colorPrimaryText }}
 									prefix={
-										game.turn() === "w" ? (
+										turn === "w" ? (
 											<img src={white} height={24} />
 										) : (
 											<img src={black} height={24} />
@@ -423,60 +567,38 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 							align="middle"
 						>
 							<Space.Compact>
-								{/* <Row justify="space-around" wrap>
-								<Col type="flex" align="middle"> */}
 								<Button
-									// size="large"
-									// size="small"
-									// type="primary"
 									onClick={() => {
 										hashNavigate("/");
 									}}
 								>
 									Home
 								</Button>
-								{/* </Col>
-								<Col type="flex" align="middle"> */}
 								<Button
-									// size="large"
-									// size="small"
-									// type="primary"
 									onClick={() => {
 										game.reset();
 										setFen(game.fen());
+										setOver("");
+										setMoveFrom(null);
+										setMoveTo(null);
 										setMoveSquares({});
 										setOptionSquares({});
+										resetEngineState();
 									}}
 								>
 									Reset
 								</Button>
-								{/* </Col>
-								<Col type="flex" align="middle"> */}
 								<Button
-									// size="large"
-									// size="small"
 									type="primary"
 									onClick={() => {
-										localStorage.setItem(
-											params.gameId,
-											game.fen()
-										);
-										console.log(
-											"saved game to localStorage"
-										);
-										setLocalSavedGames(
-											Object.keys(localStorage)
-										);
+										localStorage.setItem(params.gameId, game.fen());
+										setLocalSavedGames(Object.keys(localStorage));
 									}}
 								>
 									localSave
 								</Button>
-								{/* </Col>
-								<Col type="flex" align="middle"> */}
 								{user && (
 									<Button
-										// size="large"
-										// size="small"
 										type="primary"
 										onClick={() => {
 											fetchSaveMongo();
@@ -485,9 +607,6 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 										mongoSave
 									</Button>
 								)}
-
-								{/* </Col>
-							</Row> */}
 							</Space.Compact>
 						</Col>
 					</Row>
@@ -510,12 +629,7 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 				}}
 			>
 				<>
-				<Row gutter={[16, 16]}>
-						<Col span={24} type="flex" align="middle">
-							{user && <Tag color="blue">username: {user.username}</Tag>}
-						</Col>
-					</Row>
-					<div style={boardWrapper}>
+					<div style={{ ...boardWrapper, position: "relative" }}>
 						{/* {window.location.origin} */}
 						<Chessboard
 							id="ClickToMove"
@@ -535,6 +649,22 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 							promotionToSquare={moveTo}
 							showPromotionDialog={showPromotionDialog}
 						/>
+						{engineThinking && (
+							<div
+								style={{
+									position: "absolute",
+									inset: 0,
+									display: "flex",
+									alignItems: "center",
+									justifyContent: "center",
+									background: "rgba(0,0,0,0.2)",
+									backdropFilter: "blur(1px)",
+									borderRadius: 4,
+								}}
+							>
+								<Spin size="large" />
+							</div>
+						)}
 					</div>
 				</>
 			</Col>

@@ -17,11 +17,14 @@ import {
 	Col,
 	Row,
 	List,
-	// Space,
+	Space,
 	Button,
 	Typography,
 	Result,
+	Alert,
+	notification,
 	theme,
+	Spin,
 } from "antd";
 
 import {
@@ -64,6 +67,27 @@ function LiveGame({
 	const [moveSquares, setMoveSquares] = useState({});
 	const [optionSquares, setOptionSquares] = useState({});
 	const { token } = theme.useToken();
+	const turn = fen.split(" ")[1] === "w" ? "w" : "b";
+	const [api, contextHolder] = notification.useNotification();
+	const playerColor = orientation === "white" ? "w" : orientation === "black" ? "b" : null;
+	const outcomeType = useMemo(() => {
+		if (!over) return "info";
+		const text = over.toLowerCase();
+		if (
+			text.includes("draw") ||
+			text.includes("stalemate") ||
+			text.includes("tie")
+		) {
+			return "warning";
+		}
+		if (text.includes("won") || text.includes("win")) {
+			return "success";
+		}
+		if (text.includes("lost") || text.includes("lose")) {
+			return "error";
+		}
+		return "warning";
+	}, [over]);
 
 	const [playMatch, playParams] = useRoute("/live/play/:gameId");
 	const [viewMatch, viewParams] = useRoute("/live/view/:gameId");
@@ -75,6 +99,45 @@ function LiveGame({
 	const { user } = useAuthContext();
 
 	const [, hashNavigate] = useHashLocation();
+	const isMyTurn =
+		!viewMatch &&
+		room &&
+		players.length === 2 &&
+		orientation &&
+		turn === orientation[0];
+	const showTurnSpinner = !isMyTurn && room && players.length === 2 && !over;
+	const origin = window.location.origin;
+	const playUrl = useMemo(() => {
+		return gameId ? `${origin}/#/live/play/${gameId}` : window.location.href;
+	}, [origin, gameId]);
+	const viewUrl = useMemo(() => {
+		return gameId ? `${origin}/#/live/view/${gameId}` : window.location.href;
+	}, [origin, gameId]);
+
+	const copyToClipboard = async (text, label) => {
+		try {
+			await navigator.clipboard.writeText(text);
+			api.info({
+				message: "Copied to clipboard",
+				description: label,
+				placement: "topRight",
+			});
+		} catch (error) {
+			api.error({
+				message: "Copy failed",
+				description: "Please try again.",
+				placement: "topRight",
+			});
+		}
+	};
+
+	const handleExit = () => {
+		socket.emit("closeRoom", {
+			roomId: room,
+		});
+		handleCleanup();
+		hashNavigate("/");
+	};
 
 	const GetTimeLeft = (timeout) => {
 		return Math.ceil(
@@ -193,7 +256,7 @@ function LiveGame({
 	useEffect(() => {
 		socket.on("playerQuit", () => {
 			console.log("playerQuit");
-			setOver("You WON! Opponent quit.");
+			setOver("You won. Opponent quit.");
 			// handleCleanup();
 		});
 		// eslint-disable-next-line react-hooks/exhaustive-deps
@@ -300,15 +363,21 @@ function LiveGame({
 
 				if (game.isGameOver()) {
 					if (game.isCheckmate()) {
-						setOver(
-							`Checkmate! ${
-								game.turn() === "w" ? "black" : "white"
-							} wins!`
-						);
+						const winnerColor = game.turn() === "w" ? "b" : "w";
+						const winnerLabel = winnerColor === "w" ? "White" : "Black";
+						if (viewMatch || !playerColor) {
+							setOver(`Checkmate. ${winnerLabel} wins.`);
+						} else {
+							setOver(
+								winnerColor === playerColor
+									? "You won by checkmate."
+									: "You lost by checkmate."
+							);
+						}
 					} else if (game.isDraw()) {
-						setOver("Draw");
+						setOver("Draw.");
 					} else {
-						setOver("Game over");
+						setOver("Game over.");
 					}
 				}
 
@@ -425,6 +494,7 @@ function LiveGame({
 
 	return (
 		<Row gutter={[16, 16]}>
+			{contextHolder}
 			<Col
 				xs={{
 					span: 24,
@@ -441,216 +511,91 @@ function LiveGame({
 					order: 3,
 				}}
 			>
-				<>
-					<Row gutter={[16, 16]}>
-						<Col
-							xs={{
-								span: 24,
-								order: 3,
-							}}
-							sm={{
-								span: 24,
-								order: 1,
-							}}
+				<Card bordered={false}>
+					<Space direction="vertical" size="middle" style={{ width: "100%" }}>
+						<Space
+							align="center"
+							style={{ width: "100%", justifyContent: "space-between" }}
 						>
-							<Card bordered={false}>
-								<Statistic
-									title={`Game [Multiplayer]: ${
-										playMatch ? "Play Mode" : "View Mode"
-									}`}
-									value={
-										// over
-										// 	? over
-										// 	: game.inCheck()
-										// 	? "Check"
-										// 	: "Active"
-
-										!over
-											? players.length === 2
-												? "---"
-												: "Waiting for Opponent to join"
-											: over
-									}
-									// precision={2}
-									valueStyle={{
-										color: over
-											? "#cf1322"
-											: players.length !== 2 ||
-											game.inCheck()
-											? token.colorWarningText
-											: "#3f8600",
-									}}
-								/>
-							</Card>
-						</Col>
-						<Col
-							xs={{
-								span: 24,
-								order: 4,
-							}}
-							sm={{
-								span: 24,
-								order: 4,
-							}}
-						>
-							<Card bordered={false}>
-								<Statistic
-									title={"Message"}
-									value={message}
-									// precision={2}
-									valueStyle={{
-										color: "#3f8600",
-									}}
-								/>
-							</Card>
-						</Col>
-						<Col
-							xs={{
-								span: 12,
-								order: 4,
-							}}
-							sm={{
-								span: 12,
-								order: 2,
-							}}
-						>
-							<Card bordered={false}>
+							<Typography.Title level={4} style={{ margin: 0 }}>
+								Multiplayer
+							</Typography.Title>
+							<Space size="small">
+								{user && <Tag color="blue">@{user.username}</Tag>}
+								{viewMatch && <Tag color="orange">View Mode</Tag>}
+							</Space>
+						</Space>
+						<Row gutter={[12, 12]}>
+							<Col span={12}>
 								<Statistic
 									title="Status"
 									value={
 										over
 											? "Game Over"
 											: players.length === 2
-											? game.inCheck()
-												? "Check"
-												: "Active"
-											: "Waiting"
+												? game.inCheck()
+													? "Check"
+													: "Active"
+												: "Waiting"
 									}
 									valueStyle={{
 										color: over
 											? "#cf1322"
-											: players.length !== 2 ||
-											game.inCheck()
-											? token.colorWarningText
-											: "#3f8600",
+											: players.length !== 2 || game.inCheck()
+												? token.colorWarningText
+												: "#3f8600",
 									}}
-									// prefix={<ArrowUpOutlined />}
 								/>
-							</Card>
-						</Col>
-						<Col
-							xs={{
-								span: 12,
-								order: 5,
-							}}
-							sm={{
-								span: 12,
-								order: 3,
-							}}
-						>
-							<Card bordered={false}>
+							</Col>
+							<Col span={12}>
 								<Statistic
-									title="Current Turn"
-									value={
-										game.turn() === "w" ? "White" : "Black"
-									}
-									valueStyle={{
-										color: token.colorPrimaryText,
-									}}
+									title="To Move"
+									value={turn === "w" ? "White" : "Black"}
+									valueStyle={{ color: token.colorPrimaryText }}
 									prefix={
-										game.turn() === "w" ? (
-											<img src={white} height={24} />
+										turn === "w" ? (
+											<img src={white} height={20} />
 										) : (
-											<img src={black} height={24} />
+											<img src={black} height={20} />
 										)
 									}
 								/>
-							</Card>
-						</Col>
-						<Col
-							xs={{
-								span: 24,
-								order: 1,
-							}}
-							sm={{
-								span: 24,
-								order: 4,
-							}}
+							</Col>
+							{message !== "--" && (
+								<Col span={24}>
+									<Typography.Text type="secondary">
+										{message}
+									</Typography.Text>
+								</Col>
+							)}
+						</Row>
+						<Space direction="vertical" size="small" style={{ width: "100%" }}>
+							<Button
+								block
+								size="large"
+								onClick={() => copyToClipboard(playUrl, "Game link copied")}
+							>
+								<ShareAltOutlined />
+								Game Link
+							</Button>
+							<Button
+								block
+								size="large"
+								onClick={() => copyToClipboard(viewUrl, "View link copied")}
+							>
+								<EyeOutlined />
+								View Link
+							</Button>
+						</Space>
+						<Button
+							block
+							type="primary"
+							onClick={handleExit}
 						>
-							<Row>
-								<Col span={12} type="flex" align="middle">
-									<Button
-										size="large"
-										onClick={() =>
-											navigator.clipboard.writeText(
-												location.href
-											)
-										}
-									>
-										<ShareAltOutlined />
-										Game Link
-									</Button>
-								</Col>
-								<Col span={12} type="flex" align="middle">
-									<Button
-										size="large"
-										onClick={() => {
-											const link = location.href;
-											let linkArray = link.split("/");
-											linkArray[5] = "view";
-											console.log(linkArray);
-											navigator.clipboard.writeText(
-												linkArray.join("/")
-											);
-										}}
-									>
-										<EyeOutlined />
-										View Link
-									</Button>
-								</Col>
-							</Row>
-						</Col>
-						<Col
-							xs={{
-								span: 24,
-								order: 2,
-							}}
-							sm={{
-								span: 24,
-								order: 5,
-							}}
-							type="flex"
-							align="middle"
-						>
-							{/* <Space wrap> */}
-							<Row justify="space-around" wrap>
-								<Col type="flex" align="middle">
-									<Button
-										type="primary"
-										onClick={() => {
-											// if (playMatch && !over) {
-											socket.emit("closeRoom", {
-												roomId: room,
-												// closeType: "play",
-											});
-											// }
-											// if (viewMatch && !over) {
-											// 	socket.emit("closeRoom", {
-											// 		roomId: room,
-											// 		// closeType: "view",
-											// 	});
-											// }
-											handleCleanup();
-											hashNavigate("/");
-										}}
-									>
-										{playMatch && !over ? "Quit" : "Exit"}
-									</Button>
-								</Col>
-							</Row>
-						</Col>
-					</Row>
-				</>
+							{playMatch && !over ? "Quit" : "Exit"}
+						</Button>
+					</Space>
+				</Card>
 			</Col>
 			<Col
 				xs={{
@@ -669,37 +614,60 @@ function LiveGame({
 				}}
 			>
 				<>
-					<Row gutter={[16, 16]}>
-						<Col span={24} type="flex" align="middle">
-							{user && (
-								<Tag color="blue">
-									username: {user.username}
-								</Tag>
-							)}
-							{viewMatch && <Tag color="orange">View Mode</Tag>}
-						</Col>
-					</Row>
-					<div style={boardWrapper}>
-						{room ? (
-							<Chessboard
-								id="ClickToMove"
-								animationDuration={200}
-								boardOrientation={orientation}
-								arePiecesDraggable={false}
-								position={fen}
-								onSquareClick={onSquareClick}
-								onPromotionPieceSelect={onPromotionPieceSelect}
-								customBoardStyle={{
-									borderRadius: "4px",
-									boxShadow: "0 2px 10px rgba(0, 0, 0, 0.5)",
-								}}
-								customSquareStyles={{
-									...moveSquares,
-									...optionSquares,
-								}}
-								promotionToSquare={moveTo}
-								showPromotionDialog={showPromotionDialog}
+					<div style={{ ...boardWrapper, display: "flex", flexDirection: "column", gap: 12 }}>
+						<div
+							style={{
+								display: "flex",
+								justifyContent: "center",
+								alignItems: "center",
+								height: showTurnSpinner ? 36 : 0,
+								opacity: showTurnSpinner ? 1 : 0,
+								transform: showTurnSpinner ? "translateY(0)" : "translateY(-8px)",
+								transition: "opacity 180ms ease, transform 220ms ease, height 220ms ease",
+							}}
+						>
+							<Spin />
+						</div>
+						{over && (
+							<Alert
+								// banner
+								showIcon
+								type={outcomeType}
+								message={over}
+								style={{ textAlign: "center" }}
 							/>
+						)}
+						{room ? (
+							<div
+								style={{
+									transform: showTurnSpinner
+										? "translateY(6px)"
+										: "translateY(0)",
+									transition: showTurnSpinner
+										? "transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1.2)"
+										: "transform 180ms ease",
+								}}
+							>
+								<Chessboard
+									id="ClickToMove"
+									animationDuration={200}
+									boardOrientation={orientation}
+									arePiecesDraggable={false}
+									position={fen}
+									onSquareClick={onSquareClick}
+									onPromotionPieceSelect={onPromotionPieceSelect}
+									customBoardStyle={{
+										borderRadius: "4px",
+										boxShadow: "0 2px 10px rgba(0, 0, 0, 0.5)",
+									}}
+									customSquareStyles={{
+										...moveSquares,
+										...optionSquares,
+									}}
+									promotionToSquare={moveTo}
+									showPromotionDialog={showPromotionDialog}
+								/>
+							</div>
 						) : (
 							<Result
 								status="403"

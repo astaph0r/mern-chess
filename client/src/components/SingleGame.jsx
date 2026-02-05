@@ -11,7 +11,7 @@ import black from "../assets/black.png";
 import {
 	Statistic,
 	Card,
-	// Tag,
+	Tag,
 	// Grid,
 	Col,
 	Row,
@@ -21,15 +21,12 @@ import {
 	Select,
 	Spin,
 	Typography,
+	Alert,
 	theme,
 } from "antd";
 
 import {
 	DeleteOutlined,
-	// ArrowUpOutlined,
-	// ArrowDownOutlined,
-	ShareAltOutlined,
-	EyeOutlined,
 } from "@ant-design/icons";
 import { useAuthContext } from "../hooks/useAuthContext";
 
@@ -70,6 +67,24 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 	// const [cloudSavedGames, setCloudSavedGames] = useState([]);
 	const { token } = theme.useToken();
 	const turn = fen.split(" ")[1] === "w" ? "w" : "b";
+	const outcomeType = useMemo(() => {
+		if (!over) return "info";
+		const text = over.toLowerCase();
+		if (
+			text.includes("draw") ||
+			text.includes("stalemate") ||
+			text.includes("tie")
+		) {
+			return "warning";
+		}
+		if (text.includes("won") || text.includes("win")) {
+			return "success";
+		}
+		if (text.includes("lost") || text.includes("lose")) {
+			return "error";
+		}
+		return "warning";
+	}, [over]);
 
 	const clearEngineTimeout = () => {
 		if (engineTimeoutRef.current) {
@@ -154,19 +169,19 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 		}, 5000);
 
 		const baseUrl = import.meta.env.BASE_URL || "/";
-			const worker = new Worker(`${baseUrl}stockfish.wasm.js`);
-			engineMoveWorkerRef.current = worker;
-			worker.addEventListener("message", (event) => {
-				const line = typeof event.data === "string" ? event.data : "";
+		const worker = new Worker(`${baseUrl}stockfish.wasm.js`);
+		engineMoveWorkerRef.current = worker;
+		worker.addEventListener("message", (event) => {
+			const line = typeof event.data === "string" ? event.data : "";
 			if (line === "uciok") {
 				worker.postMessage("isready");
 				return;
 			}
-				if (line === "readyok") {
-					worker.postMessage(positionCmd);
-					worker.postMessage(`go depth ${engineDepth}`);
-					return;
-				}
+			if (line === "readyok") {
+				worker.postMessage(positionCmd);
+				worker.postMessage(`go depth ${engineDepth}`);
+				return;
+			}
 			if (line.startsWith("bestmove")) {
 				const best = line.split(" ")[1];
 				if (best && best !== "(none)") {
@@ -213,7 +228,7 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 						gameId: params.gameId,
 						fen,
 					}),
-				}
+				},
 			);
 			const data = await response.json();
 			// console.log(response);
@@ -251,7 +266,7 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 					// 	gameId: params.gameId,
 					// 	fen,
 					// }),
-				}
+				},
 			);
 			const data = await response.json();
 			// console.log(response);
@@ -282,17 +297,18 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 
 				if (game.isGameOver()) {
 					if (game.isCheckmate()) {
+						const winnerColor = game.turn() === "w" ? "b" : "w";
 						setOver(
-							`Checkmate! ${
-								game.turn() === "w" ? "Black" : "White"
-							} wins!`
+							winnerColor === humanColor
+								? "You won by checkmate."
+								: "You lost by checkmate.",
 						);
 					} else if (game.isDraw()) {
-						setOver("Draw");
+						setOver("Draw.");
 					} else if (game.isStalemate()) {
-						setOver("Stalemate");
+						setOver("Draw by stalemate.");
 					} else {
-						setOver("Game over");
+						setOver("Game over.");
 					}
 				} else {
 					setOver("");
@@ -304,7 +320,7 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 			}
 		},
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-		[game, maybeTriggerEngineMove]
+		[game, maybeTriggerEngineMove],
 	);
 
 	useEffect(() => {
@@ -352,7 +368,7 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 				verbose: true,
 			});
 			const foundMove = moves.find(
-				(m) => m.from === moveFrom && m.to === square
+				(m) => m.from === moveFrom && m.to === square,
 			);
 			if (!foundMove) {
 				const hasMoveOptions = getMoveOptions(square);
@@ -430,43 +446,77 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 					order: 3,
 				}}
 			>
-				<>
-					<Row gutter={[16, 16]}>
-						<Col
-							xs={{
-								span: 24,
-								order: 3,
-							}}
-							sm={{
-								span: 24,
-								order: 1,
+				<Card bordered={false}>
+					<Space
+						direction="vertical"
+						size="middle"
+						style={{ width: "100%" }}
+					>
+						<Space
+							align="center"
+							style={{
+								width: "100%",
+								justifyContent: "space-between",
 							}}
 						>
-							<Card bordered={false}>
+							<Typography.Title level={4} style={{ margin: 0 }}>
+								Single Player
+							</Typography.Title>
+							{user && <Tag color="blue">@{user.username}</Tag>}
+						</Space>
+						<Row gutter={[12, 12]}>
+							<Col span={12}>
 								<Statistic
-									title="Game [Single]"
-									value={over ? over : "---"}
-									precision={2}
-									valueStyle={{ color: "#3f8600" }}
+									title="Status"
+									value={
+										over
+											? "Game Over"
+											: engineThinking
+												? "Thinking"
+												: game.inCheck()
+													? "Check"
+													: "Active"
+									}
+									valueStyle={{
+										color: token.colorText,
+									}}
 								/>
-							</Card>
-						</Col>
-						<Col
-							xs={{
-								span: 24,
-								order: 6,
-							}}
-							sm={{
-								span: 24,
-								order: 6,
-							}}
-						>
-							<Card bordered={false}>
-								<Typography.Title level={5}>
+							</Col>
+							<Col span={12}>
+								<Statistic
+									title="To Move"
+									value={turn === "w" ? "White" : "Black"}
+									valueStyle={{
+										color: token.colorText,
+									}}
+									prefix={
+										turn === "w" ? (
+											<img src={white} height={20} />
+										) : (
+											<img src={black} height={20} />
+										)
+									}
+								/>
+							</Col>
+							<Col span={24}>
+								<Typography.Text type="secondary">
+									Result: {over || "In Progress"}
+								</Typography.Text>
+							</Col>
+						</Row>
+						<div>
+							<Space
+								align="center"
+								style={{
+									width: "100%",
+									justifyContent: "space-between",
+								}}
+							>
+								<Typography.Text type="secondary">
 									Difficulty
-								</Typography.Title>
+								</Typography.Text>
 								<Select
-									style={{ width: "100%" }}
+									style={{ width: 180 }}
 									value={engineDepth}
 									onChange={(value) => setEngineDepth(value)}
 									options={[
@@ -476,141 +526,76 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 										{ value: 20, label: "Expert" },
 									]}
 								/>
-							</Card>
-						</Col>
-						<Col
-							xs={{
-								span: 12,
-								order: 4,
-							}}
-							sm={{
-								span: 12,
-								order: 2,
-							}}
+							</Space>
+						</div>
+						<Space
+							direction="vertical"
+							size="small"
+							style={{ width: "100%" }}
 						>
-							<Card bordered={false}>
-								<Statistic
-									title="Status"
-									value={
-										over
-											? "Game Over"
-											: engineThinking
-												? "Engine Thinking"
-												: game.inCheck()
-													? "Check"
-													: "Active"
+							<Button
+								block
+								onClick={() => {
+									hashNavigate("/");
+								}}
+							>
+								Home
+							</Button>
+							<Button
+								block
+								onClick={() => {
+									game.reset();
+									setFen(game.fen());
+									setOver("");
+									setMoveFrom(null);
+									setMoveTo(null);
+									setMoveSquares({});
+									setOptionSquares({});
+									resetEngineState();
+									setEngineThinking(false);
+									engineBusyRef.current = false;
+									lastEngineFenRef.current = null;
+									if (engineMoveWorkerRef.current) {
+										engineMoveWorkerRef.current.terminate();
+										engineMoveWorkerRef.current = null;
 									}
-									valueStyle={{ color: "#3f8600" }}
-								/>
-							</Card>
-						</Col>
-						<Col
-							xs={{
-								span: 12,
-								order: 5,
-							}}
-							sm={{
-								span: 12,
-								order: 3,
-							}}
-						>
-							<Card bordered={false}>
-								<Statistic
-									title="Current Turn"
-									value={turn === "w" ? "White" : "Black"}
-									valueStyle={{ color: token.colorPrimaryText }}
-									prefix={
-										turn === "w" ? (
-											<img src={white} height={24} />
-										) : (
-											<img src={black} height={24} />
-										)
+									if (engineTimeoutRef.current) {
+										clearTimeout(engineTimeoutRef.current);
+										engineTimeoutRef.current = null;
 									}
-								/>
-							</Card>
-						</Col>
-						<Col
-							xs={{
-								span: 24,
-								order: 1,
-							}}
-							sm={{
-								span: 24,
-								order: 4,
-							}}
-						>
-							<Row>
-								<Col span={12} type="flex" align="middle">
-									<Button size="large">
-										<ShareAltOutlined />
-										Game Link
-									</Button>
-								</Col>
-								<Col span={12} type="flex" align="middle">
-									<Button size="large">
-										<EyeOutlined />
-										View Link
-									</Button>
-								</Col>
-							</Row>
-						</Col>
-						<Col
-							xs={{
-								span: 24,
-								order: 2,
-							}}
-							sm={{
-								span: 24,
-								order: 5,
-							}}
-							type="flex"
-							align="middle"
-						>
-							<Space.Compact>
+								}}
+							>
+								Reset
+							</Button>
+							<Button
+								block
+								type="primary"
+								onClick={() => {
+									localStorage.setItem(
+										params.gameId,
+										game.fen(),
+									);
+									setLocalSavedGames(
+										Object.keys(localStorage),
+									);
+								}}
+							>
+								Save Local
+							</Button>
+							{user && (
 								<Button
-									onClick={() => {
-										hashNavigate("/");
-									}}
-								>
-									Home
-								</Button>
-								<Button
-									onClick={() => {
-										game.reset();
-										setFen(game.fen());
-										setOver("");
-										setMoveFrom(null);
-										setMoveTo(null);
-										setMoveSquares({});
-										setOptionSquares({});
-										resetEngineState();
-									}}
-								>
-									Reset
-								</Button>
-								<Button
+									block
 									type="primary"
 									onClick={() => {
-										localStorage.setItem(params.gameId, game.fen());
-										setLocalSavedGames(Object.keys(localStorage));
+										fetchSaveMongo();
 									}}
 								>
-									localSave
+									Save Cloud
 								</Button>
-								{user && (
-									<Button
-										type="primary"
-										onClick={() => {
-											fetchSaveMongo();
-										}}
-									>
-										mongoSave
-									</Button>
-								)}
-							</Space.Compact>
-						</Col>
-					</Row>
-				</>
+							)}
+						</Space>
+					</Space>
+				</Card>
 			</Col>
 			<Col
 				xs={{
@@ -629,7 +614,32 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 				}}
 			>
 				<>
-					<div style={{ ...boardWrapper, position: "relative" }}>
+					<div
+						style={{
+							...boardWrapper,
+							display: "flex",
+							flexDirection: "column",
+							gap: 12,
+						}}
+					>
+						<div
+							style={{
+								display: "flex",
+								justifyContent: "center",
+								alignItems: "center",
+								minHeight: 32,
+							}}
+						>
+							{engineThinking && <Spin />}
+							{!engineThinking && over && (
+								<Alert
+									showIcon={false}
+									type={outcomeType}
+									message={over}
+									style={{ textAlign: "center" }}
+								/>
+							)}
+						</div>
 						{/* {window.location.origin} */}
 						<Chessboard
 							id="ClickToMove"
@@ -649,22 +659,6 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 							promotionToSquare={moveTo}
 							showPromotionDialog={showPromotionDialog}
 						/>
-						{engineThinking && (
-							<div
-								style={{
-									position: "absolute",
-									inset: 0,
-									display: "flex",
-									alignItems: "center",
-									justifyContent: "center",
-									background: "rgba(0,0,0,0.2)",
-									backdropFilter: "blur(1px)",
-									borderRadius: 4,
-								}}
-							>
-								<Spin size="large" />
-							</div>
-						)}
 					</div>
 				</>
 			</Col>
@@ -732,7 +726,7 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 										onClick={() => {
 											localStorage.removeItem(item);
 											setLocalSavedGames(
-												Object.keys(localStorage)
+												Object.keys(localStorage),
 											);
 										}}
 									>
@@ -777,7 +771,7 @@ const SingleGame = ({ mongoSavedGames, handleMongoSavesChange }) => {
 										target="_blank"
 										onClick={() => {
 											hashNavigate(
-												`/single/${item.gameId}`
+												`/single/${item.gameId}`,
 											);
 											loadMongoGame(item.gameId);
 										}}
